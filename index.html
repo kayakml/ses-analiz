@@ -1,0 +1,423 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ses Frekansı ve Şan Takibi</title>
+<style>
+:root{--bg:#0e1320;--card:#171e30;--line:#2a3350;--tx:#e8ecf5;--mut:#8b96b3;--ac:#5eb0ff;--ok:#4ade80;--warn:#fbbf24;--bad:#f87171}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;padding:12px;max-width:760px;margin:0 auto}
+h1{font-size:19px;margin:6px 0 12px}
+h2{font-size:14px;margin:0 0 8px;color:var(--mut);font-weight:600;text-transform:uppercase;letter-spacing:.04em}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;margin-bottom:12px}
+button,select,input[type=text]{font:inherit;color:var(--tx);background:#222b45;border:1px solid var(--line);border-radius:10px;padding:9px 12px}
+button{cursor:pointer}
+button.p{background:var(--ac);color:#06101e;border-color:var(--ac);font-weight:600}
+button.r{background:var(--bad);color:#1a0606;border-color:var(--bad);font-weight:600}
+button:disabled{opacity:.45}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.big{display:flex;align-items:baseline;gap:14px;justify-content:center;margin:2px 0}
+#note{font-size:60px;font-weight:700;line-height:1}
+#hz{font-size:22px;color:var(--ac)}
+#cents{text-align:center;color:var(--mut);height:20px}
+.meter{position:relative;height:14px;background:#222b45;border-radius:7px;margin:6px 4px 2px}
+.meter i{position:absolute;left:50%;top:-3px;width:2px;height:20px;background:var(--mut)}
+#needle{position:absolute;top:0;width:10px;height:14px;margin-left:-5px;border-radius:5px;background:var(--mut);left:50%;transition:left .08s,background .1s}
+canvas{width:100%;display:block;background:#0b101c;border-radius:10px}
+.msg{color:var(--warn);font-size:13px;margin-top:8px;display:none}
+.mut{color:var(--mut);font-size:13px}
+.grid{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-top:8px}
+.m{background:#10172a;border-radius:10px;padding:8px 10px}
+.m b{display:block;font-size:18px}
+.m span{font-size:12px;color:var(--mut)}
+table{width:100%;border-collapse:collapse;font-size:13px}
+td,th{padding:6px 4px;border-bottom:1px solid var(--line);text-align:left}
+th{color:var(--mut);font-weight:600}
+label.f{display:inline-block;background:#222b45;border:1px solid var(--line);border-radius:10px;padding:9px 12px;cursor:pointer}
+input[type=file]{display:none}
+</style>
+</head>
+<body>
+<h1>🎤 Ses Frekansı ve Şan Takibi</h1>
+
+<div class="card">
+  <div class="row">
+    <button class="p" id="bMic">Mikrofonu aç</button>
+    <label class="f">Ses kaydet<input type="file" id="fRec" accept="audio/*" capture></label>
+    <label class="f">Dosya seç<input type="file" id="fFile" accept="audio/*"></label>
+    <button id="bStop" disabled>Durdur</button>
+  </div>
+  <div class="msg" id="msg"></div>
+  <div class="row" style="margin-top:8px" id="fileRow" hidden>
+    <span class="mut" id="fileName"></span>
+    <button class="p" id="bPlay">▶ Çal ve analiz et</button>
+  </div>
+  <label class="mut" style="display:block;margin-top:8px"><input type="checkbox" id="mon"> Kendi sesimi hoparlörden duy (sadece kulaklıkla!)</label>
+</div>
+
+<div class="card">
+  <div class="big"><div id="note">–</div><div id="hz">– Hz</div></div>
+  <div id="cents">Ses bekleniyor…</div>
+  <div class="meter"><i></i><div id="needle"></div></div>
+  <div class="row" style="justify-content:space-between"><span class="mut">♭ düşük</span><span class="mut">tam</span><span class="mut">yüksek ♯</span></div>
+</div>
+
+<div class="card">
+  <h2>Perde çizgisi (son 10 sn)</h2>
+  <canvas id="cv1" style="height:230px"></canvas>
+  <h2 style="margin-top:12px">Frekans spektrumu</h2>
+  <canvas id="cv2" style="height:120px"></canvas>
+  <div class="mut" style="margin-top:6px">Dikey çizgiler temel frekans (f0) ve armonikleridir.</div>
+</div>
+
+<div class="card">
+  <h2>Hedef nota ve dinleme</h2>
+  <div class="row">
+    <select id="target"></select>
+    <button id="bTone">🔊 Hedef notayı çal</button>
+    <button id="bMine">🔊 Son söylediğim notayı çal</button>
+  </div>
+  <div class="mut" style="margin-top:6px">Hedef seçilirse çizgide ve ibrede hedefe göre sapma görünür.</div>
+</div>
+
+<div class="card">
+  <h2>Ders seansı</h2>
+  <div class="row">
+    <input type="text" id="label" placeholder="Etiket (örn. Gam, Do-Sol sürdürme)" style="flex:1;min-width:160px">
+    <button class="p" id="bSess">● Seansı başlat</button>
+  </div>
+  <div id="res" style="display:none">
+    <div class="grid" id="resGrid"></div>
+    <div class="row" style="margin-top:8px"><button class="p" id="bSave">Seansı kaydet</button><span class="mut" id="saveMsg"></span></div>
+  </div>
+</div>
+
+<div class="card">
+  <h2>İlerleme</h2>
+  <div class="mut" id="noHist">Henüz kayıtlı seans yok.</div>
+  <div id="hist" style="display:none">
+    <div class="mut">Ses genişliği (yarım ton) – yüksek iyi</div>
+    <canvas id="ch1" style="height:90px"></canvas>
+    <div class="mut" style="margin-top:8px">Entonasyon sapması (cent) – düşük iyi</div>
+    <canvas id="ch2" style="height:90px"></canvas>
+    <table style="margin-top:10px"><thead><tr><th>Tarih</th><th>Etiket</th><th>Genişlik</th><th>Sapma</th><th>Hedef %</th></tr></thead><tbody id="tb"></tbody></table>
+    <div style="margin-top:8px"><button id="bClear">Geçmişi temizle</button></div>
+  </div>
+</div>
+
+<script>
+(function(){
+"use strict";
+var $=function(i){return document.getElementById(i)};
+var SOL=['Do','Do♯','Re','Re♯','Mi','Fa','Fa♯','Sol','Sol♯','La','La♯','Si'];
+var NAT={0:1,2:1,4:1,5:1,7:1,9:1,11:1};
+function mName(m){return SOL[((m%12)+12)%12]+(Math.floor(m/12)-1)}
+function f2m(f){return 69+12*Math.log2(f/440)}
+function m2f(m){return 440*Math.pow(2,(m-69)/12)}
+
+var ctx=null,analyser=null,micStream=null,micSrc=null,monGain=null,fileBuf=null,bufSrc=null;
+var micOn=false,playing=false,raf=0,lastA=0;
+var tbuf=new Float32Array(4096);
+var contour=[],hist3=[],last=null,tgt=null;
+var sessOn=false,sess=[],sessStart=0,sessResult=null;
+var lo=57,hi=76;
+
+// hedef nota listesi E2..C6
+var sel=$('target');sel.innerHTML='<option value="">Hedef yok</option>';
+for(var m=40;m<=84;m++){var o=document.createElement('option');o.value=m;o.textContent=mName(m)+' ('+Math.round(m2f(m))+' Hz)';sel.appendChild(o)}
+sel.value='';
+sel.onchange=function(){tgt=sel.value===''?null:+sel.value;drawIdle()};
+
+function showMsg(t){var e=$('msg');e.textContent=t;e.style.display=t?'block':'none'}
+function ensureCtx(){
+  if(!ctx){
+    var AC=window.AudioContext||window.webkitAudioContext;
+    ctx=new AC();
+    analyser=ctx.createAnalyser();analyser.fftSize=4096;analyser.smoothingTimeConstant=0.5;
+  }
+  if(ctx.state==='suspended')ctx.resume();
+}
+
+// ---- Perde tespiti (YIN) ----
+function yin(x,sr){
+  var W=512,tauMax=Math.min(Math.floor(sr/70),x.length-W-1),tauMin=Math.floor(sr/1200);
+  if(tauMax<=tauMin+2)return null;
+  var d=new Float32Array(tauMax+2),dp=new Float32Array(tauMax+2),tau,j,v,s,run=0;
+  for(tau=1;tau<=tauMax;tau++){s=0;for(j=0;j<W;j++){v=x[j]-x[j+tau];s+=v*v}d[tau]=s}
+  dp[0]=1;
+  for(tau=1;tau<=tauMax;tau++){run+=d[tau];dp[tau]=run>0?d[tau]*tau/run:1}
+  var t=-1,k;
+  for(k=tauMin;k<=tauMax;k++){
+    if(dp[k]<0.15){while(k+1<=tauMax&&dp[k+1]<dp[k])k++;t=k;break}
+  }
+  if(t<0){
+    var mn=tauMin;
+    for(k=tauMin;k<=tauMax;k++)if(dp[k]<dp[mn])mn=k;
+    if(dp[mn]<0.3)t=mn;else return null;
+  }
+  var tt=t;
+  if(t>1&&t<tauMax){
+    var a=dp[t-1],b=dp[t],c=dp[t+1],den=a-2*b+c;
+    if(den!==0)tt=t+0.5*(a-c)/den;
+  }
+  return sr/tt;
+}
+function detect(){
+  analyser.getFloatTimeDomainData(tbuf);
+  var n=tbuf.length,s=0,i;
+  for(i=0;i<n;i++)s+=tbuf[i]*tbuf[i];
+  var rms=Math.sqrt(s/n);
+  if(rms<0.01)return null;
+  var fac=Math.max(1,Math.round(ctx.sampleRate/16000));
+  var len=Math.floor(n/fac),x=new Float32Array(len),j,a;
+  for(i=0;i<len;i++){a=0;for(j=0;j<fac;j++)a+=tbuf[i*fac+j];x[i]=a/fac}
+  var f=yin(x,ctx.sampleRate/fac);
+  if(!f||f<70||f>1200)return null;
+  return f;
+}
+function median3(a){var b=a.slice().sort(function(p,q){return p-q});return b[1]}
+
+function analyse(now){
+  var f=detect(),m=null;
+  hist3.push(f?f2m(f):null);if(hist3.length>3)hist3.shift();
+  if(f){
+    m=f2m(f);
+    if(hist3.length===3&&hist3[0]!==null&&hist3[1]!==null&&hist3[2]!==null)m=median3(hist3);
+    last={m:m,f:m2f(m),t:now};
+  }
+  contour.push({t:now,m:m});
+  while(contour.length&&now-contour[0].t>12000)contour.shift();
+  if(sessOn&&m!==null)sess.push(m);
+  updateReadout(now,m);
+}
+
+function updateReadout(now,m){
+  var live=m!==null,src=live?{m:m,f:m2f(m)}:(last&&now-last.t<500?last:null);
+  var nd=$('needle');
+  if(!src){$('note').textContent='–';$('hz').textContent='– Hz';$('cents').textContent='Ses bekleniyor…';nd.style.left='50%';nd.style.background='var(--mut)';return}
+  var ref=tgt!==null?tgt:Math.round(src.m);
+  var c=(src.m-ref)*100;
+  $('note').textContent=mName(Math.round(src.m));
+  $('hz').textContent=src.f.toFixed(1)+' Hz';
+  var span=tgt!==null?100:50,pos=Math.max(-1,Math.min(1,c/span));
+  nd.style.left=(50+pos*50)+'%';
+  var ac=Math.abs(c),col=ac<=25?'var(--ok)':ac<=50?'var(--warn)':'var(--bad)';
+  nd.style.background=live?col:'var(--mut)';
+  $('cents').textContent=(tgt!==null?mName(tgt)+' hedefine göre ':'')+(c>0?'+':'')+Math.round(c)+' cent';
+}
+
+// ---- Çizim ----
+function fit(c){
+  var r=c.getBoundingClientRect(),d=window.devicePixelRatio||1,w=Math.round(r.width*d),h=Math.round(r.height*d);
+  if(c.width!==w||c.height!==h){c.width=w;c.height=h}
+  var g=c.getContext('2d');g.setTransform(d,0,0,d,0,0);return {g:g,w:r.width,h:r.height};
+}
+function drawContour(now){
+  var o=fit($('cv1')),g=o.g,W=o.w,H=o.h,i;
+  g.clearRect(0,0,W,H);
+  var mn=1e9,mx=-1e9;
+  for(i=0;i<contour.length;i++){var v=contour[i].m;if(v!==null){if(v<mn)mn=v;if(v>mx)mx=v}}
+  if(tgt!==null){mn=Math.min(mn,tgt);mx=Math.max(mx,tgt)}
+  var tlo,thi;
+  if(mn>mx){tlo=57;thi=76}else{tlo=Math.floor(mn)-2;thi=Math.ceil(mx)+2;if(thi-tlo<14){var c=(tlo+thi)/2;tlo=Math.floor(c-7);thi=Math.ceil(c+7)}}
+  lo+=(tlo-lo)*0.1;hi+=(thi-hi)*0.1;
+  var padL=44;
+  function Y(m){return H-6-(m-lo)/(hi-lo)*(H-12)}
+  g.font='11px system-ui';g.textBaseline='middle';
+  for(var m=Math.ceil(lo);m<=Math.floor(hi);m++){
+    var nat=NAT[((m%12)+12)%12];
+    g.strokeStyle=nat?'#2a3350':'#161d31';g.lineWidth=1;
+    g.beginPath();g.moveTo(padL,Y(m));g.lineTo(W,Y(m));g.stroke();
+    if(nat&&hi-lo<34){g.fillStyle='#8b96b3';g.fillText(mName(m),2,Y(m))}
+  }
+  if(tgt!==null){
+    g.strokeStyle='#5eb0ff';g.setLineDash([6,4]);g.lineWidth=1.5;
+    g.beginPath();g.moveTo(padL,Y(tgt));g.lineTo(W,Y(tgt));g.stroke();g.setLineDash([]);
+    g.fillStyle='rgba(94,176,255,.10)';
+    g.fillRect(padL,Y(tgt+0.25),W-padL,Y(tgt-0.25)-Y(tgt+0.25));
+  }
+  var prev=null;
+  for(i=0;i<contour.length;i++){
+    var p=contour[i];
+    if(p.m===null){prev=null;continue}
+    var x=padL+(1-(now-p.t)/10000)*(W-padL),y=Y(p.m);
+    if(x<padL){prev=null;continue}
+    var ref=tgt!==null?tgt:Math.round(p.m),ac=Math.abs(p.m-ref)*100;
+    var col=ac<=25?'#4ade80':ac<=50?'#fbbf24':'#f87171';
+    if(prev){g.strokeStyle=col;g.lineWidth=2.5;g.beginPath();g.moveTo(prev.x,prev.y);g.lineTo(x,y);g.stroke()}
+    prev={x:x,y:y};
+  }
+}
+function drawSpec(){
+  var o=fit($('cv2')),g=o.g,W=o.w,H=o.h;
+  g.clearRect(0,0,W,H);
+  var fl=60,fh=4000,lg=Math.log(fh/fl);
+  function X(f){return Math.log(f/fl)/lg*W}
+  g.font='10px system-ui';g.fillStyle='#8b96b3';g.strokeStyle='#1b2338';g.lineWidth=1;
+  [100,200,500,1000,2000,4000].forEach(function(f){g.beginPath();g.moveTo(X(f),0);g.lineTo(X(f),H-14);g.stroke();g.fillText(f>=1000?(f/1000)+'k':f,X(f)+2,H-3)});
+  if(!analyser||!(micOn||playing))return;
+  var n=analyser.frequencyBinCount,data=new Uint8Array(n);
+  analyser.getByteFrequencyData(data);
+  var bw=ctx.sampleRate/analyser.fftSize,i;
+  g.fillStyle='#5eb0ff';
+  for(i=1;i<n;i++){
+    var f=i*bw;if(f<fl||f>fh)continue;
+    var x0=X(f),x1=X(f+bw),h=data[i]/255*(H-16);
+    g.globalAlpha=0.85;g.fillRect(x0,H-14-h,Math.max(1,x1-x0),h);
+  }
+  g.globalAlpha=1;
+  if(last&&performance.now()-last.t<300){
+    g.strokeStyle='#4ade80';g.lineWidth=1.5;
+    for(var k=1;k<=8;k++){var ff=last.f*k;if(ff>fh)break;g.globalAlpha=k===1?1:0.5;g.beginPath();g.moveTo(X(ff),0);g.lineTo(X(ff),H-14);g.stroke()}
+    g.globalAlpha=1;
+  }
+}
+function drawIdle(){var now=performance.now();drawContour(now);drawSpec()}
+
+function frame(){
+  if(!(micOn||playing)){raf=0;drawIdle();return}
+  raf=requestAnimationFrame(frame);
+  var now=performance.now();
+  if(now-lastA>=25){lastA=now;analyse(now)}
+  drawContour(now);drawSpec();
+}
+function run(){if(!raf)raf=requestAnimationFrame(frame)}
+function setUI(){$('bStop').disabled=!(micOn||playing);$('bMic').textContent=micOn?'Mikrofon açık':'Mikrofonu aç'}
+
+// ---- Kaynaklar ----
+$('bMic').onclick=function(){
+  showMsg('');ensureCtx();
+  if(micOn)return;
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){showMsg('Bu ortamda mikrofon kullanılamıyor. “Ses kaydet” ile telefonun kaydedicisini kullan ya da dosya seç; ya da bu sayfayı doğrudan tarayıcıda aç.');return}
+  navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}}).then(function(s){
+    micStream=s;micSrc=ctx.createMediaStreamSource(s);micSrc.connect(analyser);
+    if(!monGain){monGain=ctx.createGain();monGain.gain.value=0;monGain.connect(ctx.destination)}
+    micSrc.connect(monGain);monGain.gain.value=$('mon').checked?1:0;
+    micOn=true;setUI();run();
+  }).catch(function(){showMsg('Mikrofon izni verilmedi ya da bu sayfada mikrofon engelli. “Ses kaydet” / “Dosya seç” seçeneklerini dene ya da sayfayı doğrudan tarayıcıda aç.')});
+};
+$('mon').onchange=function(){if(monGain)monGain.gain.value=$('mon').checked?1:0};
+function stopAll(){
+  if(micStream){micStream.getTracks().forEach(function(t){t.stop()});micStream=null}
+  if(micSrc){try{micSrc.disconnect()}catch(e){}micSrc=null}
+  if(bufSrc){try{bufSrc.onended=null;bufSrc.stop()}catch(e){}bufSrc=null}
+  micOn=false;playing=false;setUI();
+  if(sessOn)endSession();
+}
+$('bStop').onclick=stopAll;
+
+function loadFile(file){
+  if(!file)return;
+  showMsg('');ensureCtx();
+  file.arrayBuffer().then(function(ab){
+    return new Promise(function(res,rej){ctx.decodeAudioData(ab,res,rej)});
+  }).then(function(buf){
+    fileBuf=buf;$('fileName').textContent=file.name+' ('+buf.duration.toFixed(1)+' sn)';$('fileRow').hidden=false;
+  }).catch(function(){showMsg('Bu ses dosyası çözülemedi. Farklı bir biçim (mp3, m4a, wav) dene.')});
+}
+$('fRec').onchange=function(){loadFile(this.files[0])};
+$('fFile').onchange=function(){loadFile(this.files[0])};
+$('bPlay').onclick=function(){
+  if(!fileBuf)return;
+  ensureCtx();
+  if(bufSrc){try{bufSrc.onended=null;bufSrc.stop()}catch(e){}}
+  bufSrc=ctx.createBufferSource();bufSrc.buffer=fileBuf;
+  bufSrc.connect(analyser);bufSrc.connect(ctx.destination);
+  bufSrc.onended=function(){playing=false;bufSrc=null;setUI();if(sessOn)endSession()};
+  contour=[];playing=true;setUI();bufSrc.start();run();
+};
+
+// ---- Ton çalma ----
+function playTone(f){
+  ensureCtx();
+  var o1=ctx.createOscillator(),o2=ctx.createOscillator(),g=ctx.createGain(),t=ctx.currentTime;
+  o1.type='sine';o2.type='sine';o1.frequency.value=f;o2.frequency.value=f*2;
+  var g2=ctx.createGain();g2.gain.value=0.15;
+  o1.connect(g);o2.connect(g2);g2.connect(g);g.connect(ctx.destination);
+  g.gain.setValueAtTime(0.0001,t);g.gain.exponentialRampToValueAtTime(0.35,t+0.05);
+  g.gain.setValueAtTime(0.35,t+1.6);g.gain.exponentialRampToValueAtTime(0.0001,t+2.0);
+  o1.start(t);o2.start(t);o1.stop(t+2.05);o2.stop(t+2.05);
+}
+$('bTone').onclick=function(){if(tgt===null){showMsg('Önce bir hedef nota seç.');return}showMsg('');playTone(m2f(tgt))};
+$('bMine').onclick=function(){if(!last){showMsg('Henüz algılanan bir ses yok.');return}showMsg('');playTone(last.f)};
+
+// ---- Seans ----
+function pct(a,p){var i=(a.length-1)*p,l=Math.floor(i),h=Math.ceil(i);return a[l]+(a[h]-a[l])*(i-l)}
+$('bSess').onclick=function(){if(sessOn)endSession();else startSession()};
+function startSession(){
+  if(!(micOn||playing)){showMsg('Önce mikrofonu aç ya da bir kaydı çal.');return}
+  showMsg('');sess=[];sessStart=performance.now();sessOn=true;sessResult=null;
+  $('res').style.display='none';$('saveMsg').textContent='';
+  $('bSess').textContent='■ Seansı bitir';$('bSess').className='r';
+}
+function endSession(){
+  sessOn=false;$('bSess').textContent='● Seansı başlat';$('bSess').className='p';
+  if(sess.length<20){showMsg('Yeterli ses algılanmadı (daha uzun veya daha yüksek sesle söyle).');return}
+  var s=sess.slice().sort(function(a,b){return a-b});
+  var med=pct(s,0.5),low=pct(s,0.05),high=pct(s,0.95);
+  var into=0,i;for(i=0;i<sess.length;i++)into+=Math.abs(sess[i]-Math.round(sess[i]))*100;into/=sess.length;
+  var acc=null;
+  if(tgt!==null){var ok=0;for(i=0;i<sess.length;i++)if(Math.abs(sess[i]-tgt)*100<=25)ok++;acc=ok/sess.length*100}
+  var secs=sess.length*0.025;
+  sessResult={ts:Date.now(),label:$('label').value.trim(),target:tgt,med:med,low:low,high:high,range:high-low,into:into,acc:acc,sec:secs};
+  var items=[
+    ['Ortanca nota',mName(Math.round(med))+' · '+m2f(med).toFixed(0)+' Hz'],
+    ['Ses genişliği',(high-low).toFixed(1)+' yarım ton'],
+    ['En düşük – en yüksek',mName(Math.round(low))+' – '+mName(Math.round(high))],
+    ['Entonasyon sapması',into.toFixed(0)+' cent (düşük iyi)'],
+    ['Hedefte kalma',acc===null?'Hedef seçilmedi':acc.toFixed(0)+'% (±25 cent)'],
+    ['Seslendirilen süre','≈ '+secs.toFixed(0)+' sn']
+  ];
+  $('resGrid').innerHTML=items.map(function(x){return '<div class="m"><span>'+x[0]+'</span><b>'+x[1]+'</b></div>'}).join('');
+  $('res').style.display='block';
+}
+function load(){try{return JSON.parse(localStorage.getItem('sanSeanslar')||'[]')}catch(e){return []}}
+function store(a){try{localStorage.setItem('sanSeanslar',JSON.stringify(a));return true}catch(e){return false}}
+$('bSave').onclick=function(){
+  if(!sessResult)return;
+  var a=load();a.push(sessResult);
+  $('saveMsg').textContent=store(a)?'Kaydedildi.':'Bu ortamda kalıcı kayıt yapılamadı; sonuç yalnızca bu oturumda görünür.';
+  if($('saveMsg').textContent.indexOf('Kaydedildi')===0){sessResult=null}else{memHist=a}
+  renderHist();
+};
+var memHist=null;
+function getHist(){var a=load();return a.length?a:(memHist||[])}
+function lineChart(id,vals,col){
+  var o=fit($(id)),g=o.g,W=o.w,H=o.h;g.clearRect(0,0,W,H);
+  if(!vals.length)return;
+  var mn=Math.min.apply(null,vals),mx=Math.max.apply(null,vals);if(mx-mn<1){mx+=0.5;mn-=0.5}
+  var pad=8;
+  function X(i){return vals.length===1?W/2:pad+i/(vals.length-1)*(W-2*pad)}
+  function Y(v){return H-pad-(v-mn)/(mx-mn)*(H-2*pad)}
+  g.strokeStyle=col;g.lineWidth=2;g.beginPath();
+  vals.forEach(function(v,i){i?g.lineTo(X(i),Y(v)):g.moveTo(X(i),Y(v))});g.stroke();
+  g.fillStyle=col;g.font='11px system-ui';
+  vals.forEach(function(v,i){g.beginPath();g.arc(X(i),Y(v),3,0,6.3);g.fill()});
+  g.fillStyle='#8b96b3';g.fillText(mx.toFixed(1),4,11);g.fillText(mn.toFixed(1),4,H-2);
+}
+function renderHist(){
+  var a=getHist();
+  $('noHist').style.display=a.length?'none':'block';$('hist').style.display=a.length?'block':'none';
+  if(!a.length)return;
+  lineChart('ch1',a.map(function(x){return x.range}),'#5eb0ff');
+  lineChart('ch2',a.map(function(x){return x.into}),'#fbbf24');
+  $('tb').innerHTML=a.slice().reverse().map(function(x){
+    var d=new Date(x.ts);
+    return '<tr><td>'+d.toLocaleDateString('tr-TR',{day:'2-digit',month:'2-digit'})+'</td><td>'+esc(x.label||'–')+'</td><td>'+x.range.toFixed(1)+'</td><td>'+x.into.toFixed(0)+'</td><td>'+(x.acc===null?'–':x.acc.toFixed(0))+'</td></tr>';
+  }).join('');
+}
+function esc(s){return String(s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
+var clr=0;
+$('bClear').onclick=function(){
+  if(!clr){clr=1;$('bClear').textContent='Emin misin? Tekrar dokun';setTimeout(function(){clr=0;$('bClear').textContent='Geçmişi temizle'},3000);return}
+  try{localStorage.removeItem('sanSeanslar')}catch(e){}
+  memHist=null;clr=0;$('bClear').textContent='Geçmişi temizle';renderHist();
+};
+
+window.addEventListener('resize',function(){drawIdle();renderHist()});
+drawIdle();renderHist();
+})();
+</script>
+</body>
+</html>
