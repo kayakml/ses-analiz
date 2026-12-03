@@ -82,13 +82,37 @@ input[type=file]{display:none}
 </div>
 
 <div class="card">
+  <h2>Referans (piyano / öğretmen kaydı)</h2>
+  <div class="mut" style="margin-bottom:8px">Tek sesli bir melodi ya da gamı çal/kaydet. Ses açıkken “Referansı kaydet”e bas, bitince “Referansı bitir”e bas.</div>
+  <div class="row">
+    <input type="text" id="refName" placeholder="Referans adı (örn. Do majör gam)" style="flex:1;min-width:160px">
+    <button class="p" id="bRefRec">● Referansı kaydet</button>
+  </div>
+  <div class="row" style="margin-top:8px">
+    <select id="refSel" style="flex:1;min-width:150px"></select>
+    <button id="bRefPlay">🔊 Referansı çal</button>
+    <button id="bRefDel">Sil</button>
+  </div>
+  <label class="mut" style="display:block;margin-top:8px"><input type="checkbox" id="oct" checked> Oktavları aynı say (piyano notasını bir oktav aşağıdan/yukarıdan söylemek hata sayılmaz)</label>
+  <div class="msg" id="refMsg"></div>
+</div>
+
+<div class="card">
   <h2>Ders seansı</h2>
+  <div class="mut" style="margin-bottom:8px" id="refHint">Referans seçersen seans bitince referansla karşılaştırılır.</div>
   <div class="row">
     <input type="text" id="label" placeholder="Etiket (örn. Gam, Do-Sol sürdürme)" style="flex:1;min-width:160px">
     <button class="p" id="bSess">● Seansı başlat</button>
   </div>
   <div id="res" style="display:none">
     <div class="grid" id="resGrid"></div>
+    <div id="compBox" style="display:none;margin-top:12px">
+      <h2>Referansla karşılaştırma</h2>
+      <div class="grid" id="compGrid"></div>
+      <div class="mut" style="margin-top:8px">Mavi çizgi referans; noktalar senin denemen (yeşil ±25 cent, sarı ±50 cent, kırmızı daha uzak). Zaman, referansın nota sırasına göre hizalanmıştır.</div>
+      <canvas id="cv3" style="height:200px;margin-top:6px"></canvas>
+      <table style="margin-top:8px"><thead><tr><th>Nota</th><th>Sapma (cent)</th><th>Yön</th></tr></thead><tbody id="noteTb"></tbody></table>
+    </div>
     <div class="row" style="margin-top:8px"><button class="p" id="bSave">Seansı kaydet</button><span class="mut" id="saveMsg"></span></div>
   </div>
 </div>
@@ -103,6 +127,14 @@ input[type=file]{display:none}
     <canvas id="ch2" style="height:90px"></canvas>
     <table style="margin-top:10px"><thead><tr><th>Tarih</th><th>Etiket</th><th>Genişlik</th><th>Sapma</th><th>Hedef %</th></tr></thead><tbody id="tb"></tbody></table>
     <div style="margin-top:8px"><button id="bClear">Geçmişi temizle</button></div>
+  </div>
+  <div id="refHist" style="display:none;margin-top:14px">
+    <h2 id="refHistTitle">Referansa göre ilerleme</h2>
+    <div class="mut">Referansı ±25 cent içinde yakalama % – yüksek iyi</div>
+    <canvas id="ch3" style="height:90px"></canvas>
+    <div class="mut" style="margin-top:8px">Ortalama hata (cent) – düşük iyi</div>
+    <canvas id="ch4" style="height:90px"></canvas>
+    <table style="margin-top:10px"><thead><tr><th>Tarih</th><th>Etiket</th><th>±25 %</th><th>Hata</th><th>Yön</th></tr></thead><tbody id="refTb"></tbody></table>
   </div>
 </div>
 
@@ -188,7 +220,8 @@ function analyse(now){
   }
   contour.push({t:now,m:m});
   while(contour.length&&now-contour[0].t>12000)contour.shift();
-  if(sessOn&&m!==null)sess.push(m);
+  if(sessOn){sessFr.push({t:now-sessStart,m:m});if(m!==null)sess.push(m)}
+  if(refRec)refFr.push({t:now-refStart,m:m});
   updateReadout(now,m);
 }
 
@@ -303,6 +336,7 @@ function stopAll(){
   if(micSrc){try{micSrc.disconnect()}catch(e){}micSrc=null}
   if(bufSrc){try{bufSrc.onended=null;bufSrc.stop()}catch(e){}bufSrc=null}
   micOn=false;playing=false;setUI();
+  if(refRec)finishRef();
   if(sessOn)endSession();
 }
 $('bStop').onclick=stopAll;
@@ -324,7 +358,7 @@ $('bPlay').onclick=function(){
   if(bufSrc){try{bufSrc.onended=null;bufSrc.stop()}catch(e){}}
   bufSrc=ctx.createBufferSource();bufSrc.buffer=fileBuf;
   bufSrc.connect(analyser);bufSrc.connect(ctx.destination);
-  bufSrc.onended=function(){playing=false;bufSrc=null;setUI();if(sessOn)endSession()};
+  bufSrc.onended=function(){playing=false;bufSrc=null;setUI();if(refRec)finishRef();if(sessOn)endSession()};
   contour=[];playing=true;setUI();bufSrc.start();run();
 };
 
@@ -342,13 +376,218 @@ function playTone(f){
 $('bTone').onclick=function(){if(tgt===null){showMsg('Önce bir hedef nota seç.');return}showMsg('');playTone(m2f(tgt))};
 $('bMine').onclick=function(){if(!last){showMsg('Henüz algılanan bir ses yok.');return}showMsg('');playTone(last.f)};
 
+// ---- Referans ----
+function loadJ(k){try{return JSON.parse(localStorage.getItem(k)||'[]')}catch(e){return []}}
+function saveJ(k,v){try{localStorage.setItem(k,JSON.stringify(v));return true}catch(e){return false}}
+var refs=loadJ('sanRefler'),comps=loadJ('sanRefDeneme'),refRec=false,refFr=[],refStart=0,compRes=null,sessFr=[];
+var STEP=0.05;
+function refMsg(t){var e=$('refMsg');e.textContent=t;e.style.display=t?'block':'none'}
+function circ(d){return ((d+6)%12+12)%12-6}
+function median(a){var b=a.slice().sort(function(p,q){return p-q}),n=b.length;return n?(n%2?b[(n-1)/2]:(b[n/2-1]+b[n/2])/2):0}
+
+// [{t(ms),m}] -> 50 ms'lik kutulara perde dizisi (sessiz = null)
+function toGrid(fr){
+  if(!fr.length)return [];
+  var n=Math.floor(fr[fr.length-1].t/1000/STEP)+1,sum=new Float64Array(n),cnt=new Uint16Array(n),i,b;
+  for(i=0;i<fr.length;i++){if(fr[i].m===null)continue;b=Math.floor(fr[i].t/1000/STEP);if(b<n){sum[b]+=fr[i].m;cnt[b]++}}
+  var g=[];for(i=0;i<n;i++)g.push(cnt[i]?sum[i]/cnt[i]:null);
+  // kısa boşlukları (<=3 kutu, <1 yarım ton fark) doldur
+  var last=-1;
+  for(i=0;i<n;i++){
+    if(g[i]===null)continue;
+    if(last>=0&&i-last>1&&i-last<=4&&Math.abs(g[i]-g[last])<1){
+      for(var k=last+1;k<i;k++)g[k]=g[last]+(g[i]-g[last])*(k-last)/(i-last);
+    }
+    last=i;
+  }
+  // 3 kutudan kısa tekil sesleri at
+  i=0;
+  while(i<n){
+    if(g[i]===null){i++;continue}
+    var j=i;while(j<n&&g[j]!==null)j++;
+    if(j-i<3)for(var q=i;q<j;q++)g[q]=null;
+    i=j;
+  }
+  var s=0,e=n-1;while(s<n&&g[s]===null)s++;while(e>=s&&g[e]===null)e--;
+  g=g.slice(s,e+1);
+  return g.map(function(x){return x===null?null:Math.round(x*100)/100});
+}
+function curRef(){var id=+$('refSel').value;for(var i=0;i<refs.length;i++)if(refs[i].id===id)return refs[i];return null}
+function renderRefSel(sel){
+  var s=$('refSel'),h='<option value="">Referans yok</option>';
+  refs.forEach(function(r){h+='<option value="'+r.id+'">'+esc(r.name)+'</option>'});
+  s.innerHTML=h;s.value=sel?String(sel):'';
+  if(s.value===''&&sel)s.value='';
+  updateRefUI();
+}
+function updateRefUI(){
+  var r=curRef();
+  $('refHint').textContent=r?'Seçili referans: “'+r.name+'”. Seans bitince referansla karşılaştırılır.':'Referans seçersen seans bitince referansla karşılaştırılır.';
+  renderRefHist();
+}
+$('refSel').onchange=updateRefUI;
+$('bRefRec').onclick=function(){
+  if(!refRec){
+    if(!(micOn||playing)){refMsg('Önce mikrofonu aç ya da bir kaydı çal.');return}
+    if(sessOn){refMsg('Önce seansı bitir.');return}
+    refMsg('');refFr=[];refStart=performance.now();refRec=true;
+    $('bRefRec').textContent='■ Referansı bitir';$('bRefRec').className='r';
+  }else finishRef();
+};
+function finishRef(){
+  refRec=false;$('bRefRec').textContent='● Referansı kaydet';$('bRefRec').className='p';
+  var g=toGrid(refFr);refFr=[];
+  var v=0;g.forEach(function(x){if(x!==null)v++});
+  if(v<10){refMsg('Yeterli ses algılanmadı. Daha yakın ve net bir tek ses kaydet.');return}
+  var r={id:Date.now(),name:$('refName').value.trim()||('Referans '+(refs.length+1)),grid:g,ts:Date.now()};
+  refs.push(r);
+  refMsg(saveJ('sanRefler',refs)?'':'Bu ortamda kalıcı kayıt yapılamadı; referans yalnızca bu oturumda kalır.');
+  renderRefSel(r.id);
+}
+$('bRefPlay').onclick=function(){
+  var r=curRef();if(!r){refMsg('Önce bir referans seç.');return}
+  refMsg(micOn?'Mikrofon açıkken referans hoparlörden çalarsa mikrofona karışır; kulaklık tak.':'');
+  ensureCtx();
+  var o=ctx.createOscillator(),o2=ctx.createOscillator(),g=ctx.createGain(),g2=ctx.createGain(),t0=ctx.currentTime+0.05;
+  o.type='sine';o2.type='sine';g2.gain.value=0.15;
+  o.connect(g);o2.connect(g2);g2.connect(g);g.connect(ctx.destination);
+  g.gain.setValueAtTime(0.0001,t0);
+  r.grid.forEach(function(m,i){
+    var t=t0+i*STEP;
+    if(m===null){g.gain.setTargetAtTime(0.0001,t,0.01)}
+    else{var f=m2f(m);o.frequency.setValueAtTime(f,t);o2.frequency.setValueAtTime(f*2,t);g.gain.setTargetAtTime(0.3,t,0.01)}
+  });
+  var end=t0+r.grid.length*STEP;
+  o.start(t0);o2.start(t0);o.stop(end+0.2);o2.stop(end+0.2);
+};
+var delC=0;
+$('bRefDel').onclick=function(){
+  var r=curRef();if(!r){refMsg('Silinecek referans seçili değil.');return}
+  if(!delC){delC=1;$('bRefDel').textContent='Emin misin?';setTimeout(function(){delC=0;$('bRefDel').textContent='Sil'},3000);return}
+  delC=0;$('bRefDel').textContent='Sil';
+  refs=refs.filter(function(x){return x.id!==r.id});comps=comps.filter(function(x){return x.refId!==r.id});
+  saveJ('sanRefler',refs);saveJ('sanRefDeneme',comps);renderRefSel('');
+};
+
+// zaman esnetmeli hizalama (DTW)
+function dtw(a,b,fold){
+  var n=a.length,m=b.length,dir=new Uint8Array(n*m),prev=new Float32Array(m),cur=new Float32Array(m),i,j,P=0.4,t;
+  for(i=0;i<n;i++){
+    for(j=0;j<m;j++){
+      var e=fold?circ(a[i]-b[j]):a[i]-b[j],c=Math.abs(e),best,dr;
+      if(i===0&&j===0){best=0;dr=0}
+      else{
+        var dg=(i>0&&j>0)?prev[j-1]:Infinity,up=i>0?prev[j]+P:Infinity,lf=j>0?cur[j-1]+P:Infinity;
+        if(dg<=up&&dg<=lf){best=dg;dr=0}else if(up<=lf){best=up;dr=1}else{best=lf;dr=2}
+      }
+      cur[j]=best+c;dir[i*m+j]=dr;
+    }
+    t=prev;prev=cur;cur=t;
+  }
+  var path=[];i=n-1;j=m-1;
+  while(i>=0&&j>=0){
+    path.push([i,j]);
+    if(i===0&&j===0)break;
+    var d=dir[i*m+j];
+    if(d===0){i--;j--}else if(d===1){i--}else{j--}
+  }
+  path.reverse();return path;
+}
+function dirText(c){return c>10?'yüksek':c<-10?'alçak':'tam'}
+function runCompare(){
+  compRes=null;$('compBox').style.display='none';
+  var r=curRef();if(!r)return;
+  var att=toGrid(sessFr),A=[],Ai=[],B=[],i;
+  for(i=0;i<r.grid.length;i++)if(r.grid[i]!==null){A.push(r.grid[i]);Ai.push(i)}
+  att.forEach(function(x){if(x!==null)B.push(x)});
+  if(A.length<10||B.length<10){showMsg('Karşılaştırma için denemede yeterli net ses yok.');return}
+  var nA=A.length,nB=B.length,k=Math.max(1,Math.ceil(Math.sqrt(nA*nB/6e6)));
+  if(k>1){
+    A=A.filter(function(x,i){return i%k===0});Ai=Ai.filter(function(x,i){return i%k===0});
+    B=B.filter(function(x,i){return i%k===0});
+  }
+  var fold=$('oct').checked,path=dtw(A,B,fold),per=[];
+  for(i=0;i<A.length;i++)per.push([]);
+  path.forEach(function(p){per[p[0]].push(fold?circ(B[p[1]]-A[p[0]]):B[p[1]]-A[p[0]])});
+  var err=per.map(function(x){return median(x)});
+  var abs=err.map(Math.abs),n=err.length,s=0,c25=0,c50=0;
+  abs.forEach(function(x){s+=x;if(x<=0.25)c25++;if(x<=0.5)c50++});
+  var meanAbs=s/n*100,p25=c25/n*100,p50=c50/n*100,bias=median(err)*100,dur=nB/nA*100;
+  compRes={ts:Date.now(),refId:r.id,refName:r.name,label:$('label').value.trim(),err:meanAbs,p25:p25,p50:p50,bias:bias,dur:dur,fold:fold};
+  var items=[
+    ['Referansı yakalama (±25 cent)',p25.toFixed(0)+'%'],
+    ['Ortalama hata',meanAbs.toFixed(0)+' cent (düşük iyi)'],
+    ['±50 cent içinde',p50.toFixed(0)+'%'],
+    ['Genel eğilim',(bias>=0?'+':'')+bias.toFixed(0)+' cent ('+dirText(bias)+')'],
+    ['Süre oranı',dur.toFixed(0)+'% (denemenin sesli süresi / referans)']
+  ];
+  $('compGrid').innerHTML=items.map(function(x){return '<div class="m"><span>'+x[0]+'</span><b>'+x[1]+'</b></div>'}).join('');
+  // nota bazında
+  var rows=[],st=0,minRun=Math.max(2,Math.ceil(3/k));
+  function flush(e){
+    if(e-st>=minRun){
+      var ref=median(A.slice(st,e)),es=median(err.slice(st,e))*100;
+      rows.push([mName(Math.round(ref)),es]);
+    }
+  }
+  for(i=1;i<=A.length;i++){
+    if(i===A.length||Ai[i]-Ai[i-1]>k||Math.round(A[i])!==Math.round(A[i-1])){flush(i);st=i}
+  }
+  var shown=rows.slice(0,24);
+  $('noteTb').innerHTML=shown.map(function(x){
+    var a=Math.abs(x[1]),cl=a<=25?'var(--ok)':a<=50?'var(--warn)':'var(--bad)';
+    return '<tr><td>'+x[0]+'</td><td style="color:'+cl+'">'+(x[1]>=0?'+':'')+x[1].toFixed(0)+'</td><td>'+dirText(x[1])+'</td></tr>';
+  }).join('')+(rows.length>24?'<tr><td colspan="3" class="mut">İlk 24 nota gösteriliyor.</td></tr>':'');
+  $('compBox').style.display='block';
+  drawCompare(A,err);
+}
+function drawCompare(A,err){
+  var o=fit($('cv3')),g=o.g,W=o.w,H=o.h,n=A.length,i;
+  g.clearRect(0,0,W,H);
+  var mn=1e9,mx=-1e9;
+  for(i=0;i<n;i++){var y=A[i]+err[i];mn=Math.min(mn,A[i],y);mx=Math.max(mx,A[i],y)}
+  mn-=1;mx+=1;if(mx-mn<8){var c=(mx+mn)/2;mn=c-4;mx=c+4}
+  var padL=40;
+  function X(i){return padL+i/Math.max(1,n-1)*(W-padL-4)}
+  function Y(m){return H-6-(m-mn)/(mx-mn)*(H-12)}
+  g.font='11px system-ui';g.textBaseline='middle';
+  for(var m=Math.ceil(mn);m<=Math.floor(mx);m++){
+    var nat=NAT[((m%12)+12)%12];
+    g.strokeStyle=nat?'#2a3350':'#161d31';g.lineWidth=1;g.beginPath();g.moveTo(padL,Y(m));g.lineTo(W,Y(m));g.stroke();
+    if(nat&&mx-mn<30){g.fillStyle='#8b96b3';g.fillText(mName(m),2,Y(m))}
+  }
+  g.strokeStyle='#5eb0ff';g.lineWidth=2;g.beginPath();
+  for(i=0;i<n;i++){i?g.lineTo(X(i),Y(A[i])):g.moveTo(X(i),Y(A[i]))}
+  g.stroke();
+  for(i=0;i<n;i++){
+    var a=Math.abs(err[i])*100;
+    g.fillStyle=a<=25?'#4ade80':a<=50?'#fbbf24':'#f87171';
+    g.beginPath();g.arc(X(i),Y(A[i]+err[i]),2.2,0,6.3);g.fill();
+  }
+}
+function renderRefHist(){
+  var r=curRef(),box=$('refHist');
+  if(!r){box.style.display='none';return}
+  var a=comps.filter(function(x){return x.refId===r.id});
+  if(!a.length){box.style.display='none';return}
+  box.style.display='block';
+  $('refHistTitle').textContent='Referansa göre ilerleme: '+r.name;
+  lineChart('ch3',a.map(function(x){return x.p25}),'#4ade80',0,100);
+  lineChart('ch4',a.map(function(x){return x.err}),'#fbbf24',0);
+  $('refTb').innerHTML=a.slice().reverse().map(function(x){
+    var d=new Date(x.ts);
+    return '<tr><td>'+d.toLocaleDateString('tr-TR',{day:'2-digit',month:'2-digit'})+'</td><td>'+esc(x.label||'–')+'</td><td>'+x.p25.toFixed(0)+'</td><td>'+x.err.toFixed(0)+'</td><td>'+dirText(x.bias)+'</td></tr>';
+  }).join('');
+}
+
 // ---- Seans ----
 function pct(a,p){var i=(a.length-1)*p,l=Math.floor(i),h=Math.ceil(i);return a[l]+(a[h]-a[l])*(i-l)}
 $('bSess').onclick=function(){if(sessOn)endSession();else startSession()};
 function startSession(){
   if(!(micOn||playing)){showMsg('Önce mikrofonu aç ya da bir kaydı çal.');return}
-  showMsg('');sess=[];sessStart=performance.now();sessOn=true;sessResult=null;
-  $('res').style.display='none';$('saveMsg').textContent='';
+  if(refRec){showMsg('Önce referans kaydını bitir.');return}
+  showMsg('');sess=[];sessFr=[];compRes=null;sessStart=performance.now();sessOn=true;sessResult=null;
+  $('res').style.display='none';$('compBox').style.display='none';$('saveMsg').textContent='';
   $('bSess').textContent='■ Seansı bitir';$('bSess').className='r';
 }
 function endSession(){
@@ -359,7 +598,7 @@ function endSession(){
   var into=0,i;for(i=0;i<sess.length;i++)into+=Math.abs(sess[i]-Math.round(sess[i]))*100;into/=sess.length;
   var acc=null;
   if(tgt!==null){var ok=0;for(i=0;i<sess.length;i++)if(Math.abs(sess[i]-tgt)*100<=25)ok++;acc=ok/sess.length*100}
-  var secs=sess.length*0.025;
+  var secs=sessFr.length>1?sess.length*(sessFr[sessFr.length-1].t/(sessFr.length-1))/1000:0;
   sessResult={ts:Date.now(),label:$('label').value.trim(),target:tgt,med:med,low:low,high:high,range:high-low,into:into,acc:acc,sec:secs};
   var items=[
     ['Ortanca nota',mName(Math.round(med))+' · '+m2f(med).toFixed(0)+' Hz'],
@@ -371,22 +610,27 @@ function endSession(){
   ];
   $('resGrid').innerHTML=items.map(function(x){return '<div class="m"><span>'+x[0]+'</span><b>'+x[1]+'</b></div>'}).join('');
   $('res').style.display='block';
+  runCompare();
 }
 function load(){try{return JSON.parse(localStorage.getItem('sanSeanslar')||'[]')}catch(e){return []}}
 function store(a){try{localStorage.setItem('sanSeanslar',JSON.stringify(a));return true}catch(e){return false}}
 $('bSave').onclick=function(){
   if(!sessResult)return;
   var a=load();a.push(sessResult);
-  $('saveMsg').textContent=store(a)?'Kaydedildi.':'Bu ortamda kalıcı kayıt yapılamadı; sonuç yalnızca bu oturumda görünür.';
-  if($('saveMsg').textContent.indexOf('Kaydedildi')===0){sessResult=null}else{memHist=a}
-  renderHist();
+  var ok=store(a);
+  if(compRes){comps.push(compRes);ok=saveJ('sanRefDeneme',comps)&&ok;compRes=null}
+  $('saveMsg').textContent=ok?'Kaydedildi.':'Bu ortamda kalıcı kayıt yapılamadı; sonuç yalnızca bu oturumda görünür.';
+  if(ok){sessResult=null}else{memHist=a}
+  renderHist();renderRefHist();
 };
 var memHist=null;
 function getHist(){var a=load();return a.length?a:(memHist||[])}
-function lineChart(id,vals,col){
+function lineChart(id,vals,col,fmin,fmax){
   var o=fit($(id)),g=o.g,W=o.w,H=o.h;g.clearRect(0,0,W,H);
   if(!vals.length)return;
   var mn=Math.min.apply(null,vals),mx=Math.max.apply(null,vals);if(mx-mn<1){mx+=0.5;mn-=0.5}
+  if(fmin!==undefined)mn=fmin;
+  if(fmax!==undefined)mx=Math.max(fmax,mx);
   var pad=8;
   function X(i){return vals.length===1?W/2:pad+i/(vals.length-1)*(W-2*pad)}
   function Y(v){return H-pad-(v-mn)/(mx-mn)*(H-2*pad)}
@@ -400,8 +644,8 @@ function renderHist(){
   var a=getHist();
   $('noHist').style.display=a.length?'none':'block';$('hist').style.display=a.length?'block':'none';
   if(!a.length)return;
-  lineChart('ch1',a.map(function(x){return x.range}),'#5eb0ff');
-  lineChart('ch2',a.map(function(x){return x.into}),'#fbbf24');
+  lineChart('ch1',a.map(function(x){return x.range}),'#5eb0ff',0);
+  lineChart('ch2',a.map(function(x){return x.into}),'#fbbf24',0,50);
   $('tb').innerHTML=a.slice().reverse().map(function(x){
     var d=new Date(x.ts);
     return '<tr><td>'+d.toLocaleDateString('tr-TR',{day:'2-digit',month:'2-digit'})+'</td><td>'+esc(x.label||'–')+'</td><td>'+x.range.toFixed(1)+'</td><td>'+x.into.toFixed(0)+'</td><td>'+(x.acc===null?'–':x.acc.toFixed(0))+'</td></tr>';
@@ -416,7 +660,7 @@ $('bClear').onclick=function(){
 };
 
 window.addEventListener('resize',function(){drawIdle();renderHist()});
-drawIdle();renderHist();
+drawIdle();renderHist();renderRefSel('');
 })();
 </script>
 </body>
